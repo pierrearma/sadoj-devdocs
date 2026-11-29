@@ -24,7 +24,7 @@ Les comptes bancaires ne sont pas stockés par le script : ils sont gérés par 
 Le porte-monnaie, lui, est géré par le script (colonne `money` de la table `users`).
 
 > [!WARNING]
-> De manière générale, codez vos opérations d'argent **côté serveur** quand c'est possible. Le terminal de paiement (`Payment` / `Payout`) est la seule exception : il est client car il ouvre une interface.
+> De manière générale, codez vos opérations d'argent **côté serveur** quand c'est possible. Le terminal de paiement (`Payment` / `Payout`, et `PreAuthorize` pour une pré-autorisation) est la seule exception : il est client car il ouvre une interface.
 
 ## Concepts
 
@@ -747,6 +747,145 @@ local t = exports["sadoj-banks"]:ResolvePaymentTarget("PDM", { wallet = true, ca
 print("coffre :", t.safe or t.safeError)
 print("compte :", t.account or t.accountError)
 ```
+
+### Pré-autorisations par carte
+
+Une pré-autorisation **bloque** un montant sur la carte du joueur sans le prélever : location de véhicule, plein d'essence, chambre d'hôtel, dépôt de garantie… Plus tard, votre script **encaisse le montant réel** (jamais plus que le montant bloqué, le reste est libéré) ou **libère** la pré-autorisation. Par défaut, elle **n'expire jamais** : le montant reste bloqué tant que vous ne l'avez ni encaissée ni libérée. Elle n'expire que si une durée de validité a été fixée, par vous (`days`) ou par la banque de la carte.
+
+- Le joueur donne la pré-autorisation au terminal, en mode **Pré-autorisation** (badge ambre 🔒), **par carte uniquement**, avec son code PIN.
+- Tant qu'elle court, le montant reste sur son solde mais n'est **plus disponible**. Ses virements, paiements et retraits sont refusés au-delà, et il voit ce qui est bloqué dans son espace sur le site.
+- L'encaissement et la libération se font **côté serveur**. Le joueur n'a pas à être connecté.
+- Les frais et la taxe sont calculés **à l'encaissement**, sur le montant encaissé. Les prix sont TTC, comme au terminal. Le montant bloqué comprend les frais estimés de la banque du joueur, pour que l'encaissement du montant entier passe toujours.
+
+#### PreAuthorize
+<!-- tabs:start -->
+#### **Export (client)**
+```lua
+local reference --[[ string|false ]], details --[[ table|nil ]] = exports["sadoj-banks"]:PreAuthorize(amount --[[ integer ]], reason --[[ string ]], options --[[ table ]])
+```
+* **Paramètres:**
+  * **amount:** Montant de la pré-autorisation, entier strictement positif : le plus que vous pourrez encaisser.
+  * **reason:** Motif, affiché dans l'interface (« Pré-autorisation pour … ») et dans l'espace du joueur.
+  * **options:**
+    * **companyId / bankId:** (recommandé) comme pour [`Payment`](#options-du-terminal) : la pré-autorisation sera encaissée sur le compte de l'entreprise.
+    * **accountNumberForTransaction:** (sans `companyId`) le compte qui encaissera. Un seul numéro de compte, pas de liste de parts.
+    * **transactionType:** (optionnel) [type de transaction](#les-types-de-transaction), appliqué à l'encaissement.
+    * **days:** (optionnel) durée de validité en jours, de 1 à 30. Absent : jamais d'expiration, sauf si la banque de la carte impose une durée. Elle ne peut pas dépasser celle de la banque.
+    * **merchantReference:** (optionnel, 64 caractères) votre propre référence (n° de location…), visible sur le site.
+* **Retour:**
+  * **reference:** référence de la pré-autorisation (`"PA-00000001"`), ou `false` si le joueur a annulé ou si la pré-autorisation est impossible.
+  * **details:** voir [Détails d'une pré-autorisation](#détails-dune-pré-autorisation).
+<!-- tabs:end -->
+
+Comme `Payment`, la fonction est **bloquante** : appelez-la depuis un thread. Elle renvoie `false` si un terminal ou un DAB est déjà ouvert. En cas de refus (code PIN faux, fonds insuffisants, plafond, banque qui refuse les pré-autorisations…), le message s'affiche dans le terminal et le joueur peut choisir une autre carte ou annuler.
+
+> [!WARNING]
+> **Gardez la référence** avec l'opération (véhicule loué, chambre…) et transmettez-la à votre script serveur. Sans elle, vous ne pourrez ni encaisser ni libérer la pré-autorisation. Comme elle n'expire pas par défaut, le montant resterait bloqué indéfiniment : seule la banque du joueur pourrait alors la lever.
+
+#### CaptureAuthorization
+<!-- tabs:start -->
+#### **Export (serveur)**
+```lua
+local success --[[ boolean ]], result --[[ table|string ]] = exports["sadoj-banks"]:CaptureAuthorization(reference --[[ string ]][, amount --[[ integer|nil ]]][, options --[[ table ]]])
+```
+* **Paramètres:**
+  * **reference:** Référence renvoyée par `PreAuthorize`.
+  * **amount:** (optionnel) Montant réel à encaisser, au plus le montant de la pré-autorisation. Absent : tout le montant.
+  * **options:** (optionnel) `{ merchantAccount = "PAC-123456" }` : refus si la pré-autorisation n'est pas à ce compte (`details.merchantAccount`). Conseillé, pour ne jamais toucher la pré-autorisation d'un autre commerçant avec une référence mal transmise.
+* **Retour:**
+  * **success:** `true` si la pré-autorisation a été encaissée.
+  * **result:** les [détails de la pré-autorisation](#détails-dune-pré-autorisation), ou le message d'erreur.
+<!-- tabs:end -->
+
+Une pré-autorisation ne s'encaisse qu'**une fois** : ce qui n'est pas encaissé est libéré. L'encaissement est refusé si la pré-autorisation a déjà été encaissée, levée ou si elle a expiré, ou si le compte du joueur est gelé. Dans ce dernier cas, le montant reste bloqué et vous pouvez réessayer plus tard.
+
+> [!NOTE]
+> La banque peut prélever des sommes imposées (échéance de prêt, cotisation de carte) même sur un montant bloqué. Si le compte ne couvre plus tout, seul ce qu'il permet est encaissé : `capturedAmount` est alors plus petit que demandé, `shortfallAmount` donne le manque et la banque est prévenue. S'il ne permet rien, l'encaissement est refusé et la pré-autorisation reste en place.
+
+#### ReleaseAuthorization
+<!-- tabs:start -->
+#### **Export (serveur)**
+```lua
+local success --[[ boolean ]], result --[[ table|string ]] = exports["sadoj-banks"]:ReleaseAuthorization(reference --[[ string ]][, options --[[ table ]]])
+```
+* **Paramètres:**
+  * **reference:** Référence renvoyée par `PreAuthorize`.
+  * **options:** (optionnel) `{ merchantAccount = "PAC-123456", note = "Véhicule rendu en bon état" }` : compte attendu, comme pour `CaptureAuthorization`, et note transmise au joueur.
+* **Retour:**
+  * **success:** `true` si la pré-autorisation a été levée : rien n'est prélevé, le montant redevient disponible.
+  * **result:** les [détails de la pré-autorisation](#détails-dune-pré-autorisation), ou le message d'erreur.
+<!-- tabs:end -->
+
+#### GetAuthorization
+<!-- tabs:start -->
+#### **Export (serveur)**
+```lua
+local success --[[ boolean ]], result --[[ table|string ]] = exports["sadoj-banks"]:GetAuthorization(reference --[[ string ]][, options --[[ table ]]])
+```
+* **Paramètres:**
+  * **reference:** Référence de la pré-autorisation.
+  * **options:** (optionnel) `{ merchantAccount = "PAC-123456" }` : la pré-autorisation est « introuvable » si elle n'est pas à ce compte.
+* **Retour:**
+  * **success:** `true` si la pré-autorisation existe.
+  * **result:** les [détails de la pré-autorisation](#détails-dune-pré-autorisation), ou le message d'erreur.
+<!-- tabs:end -->
+
+#### Détails d'une pré-autorisation
+
+| Champ | Description |
+| --- | --- |
+| `reference` | Référence (`"PA-00000001"`) |
+| `status` | `"active"` (montant bloqué), `"captured"` (encaissée), `"released"` (levée) ou `"expired"` (expirée) |
+| `amount` | Montant de la pré-autorisation |
+| `heldAmount` | Montant réellement bloqué sur le compte du joueur : la pré-autorisation plus les frais estimés de sa banque |
+| `capturedAmount` | Montant encaissé (TTC) |
+| `shortfallAmount` | Part demandée que le compte ne couvrait plus (0 en temps normal) |
+| `feeAmount` / `taxAmount` | Frais bancaires et taxe d'État de l'encaissement |
+| `description` | Motif |
+| `cardLast4` | 4 derniers chiffres de la carte |
+| `merchantAccount` | Compte qui encaisse |
+| `expiresAt` | Échéance (`"2026-12-06 18:09:23"`), après laquelle l'encaissement est refusé. `nil` : la pré-autorisation n'expire jamais (cas par défaut). |
+| `createdAt` / `capturedAt` / `releasedAt` | Dates de la pré-autorisation, de l'encaissement et de la libération |
+| `releaseSource` | Qui a libéré le montant : `"merchant"`, `"staff"` (la banque du joueur, en cas de litige), `"expiry"` ou `"capture"` (reste d'un encaissement partiel) |
+| `transactionId` | Transaction de l'encaissement |
+
+Chaque appel est inscrit dans `[banks]/[authorization]/authorization.csv`, avec l'identifiant d'appel que le site garde aussi (portail d'administration → « Journal du jeu »). Une ligne **« À VÉRIFIER »** signifie que la banque n'a pas répondu : l'opération a peut-être été faite alors que vous avez reçu un échec. Au terminal, une nouvelle tentative avec la même carte ne bloque jamais une seconde pré-autorisation.
+
+**Exemple** : une agence de location bloque $2,000 au départ et encaisse les jours de location et les dégâts au retour.
+
+```lua
+-- client : départ
+CreateThread(function()
+    local reference, details = exports["sadoj-banks"]:PreAuthorize(2000, "Location Panto - pré-autorisation", {
+        companyId       = "rental",
+        transactionType = "rental",
+        days            = 7,
+    })
+    if reference then
+        TriggerServerEvent("rental:start", reference)   -- le serveur garde la référence avec le véhicule loué
+    end
+end)
+```
+
+```lua
+-- serveur : retour du véhicule
+local function closeRental(rental, days, damages)
+    local due = math.min(rental.deposit, days * 150 + damages)
+    local success, result
+    if due > 0 then
+        success, result = exports["sadoj-banks"]:CaptureAuthorization(rental.reference, due, { merchantAccount = rental.account })
+    else
+        success, result = exports["sadoj-banks"]:ReleaseAuthorization(rental.reference, { merchantAccount = rental.account, note = "Véhicule rendu en bon état" })
+    end
+    if not success then
+        print(("Location %s : %s"):format(rental.reference, result))
+    elseif result.shortfallAmount > 0 then
+        -- le compte du client ne couvrait plus tout : réclamer le reste autrement
+    end
+end
+```
+
+Commandes de test : `/TestPreAuthorize <montant> [companyId] [jours]` (client). En console serveur : `banks:capture <référence> [montant] [compte]`, `banks:release <référence> [compte]` et `banks:hold <référence>`.
 
 ### Distributeurs automatiques (DAB)
 
