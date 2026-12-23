@@ -46,6 +46,7 @@
       * [sadoj-dark](life/dev/framework/sadoj-dark.md "sadoj-dark")
       * [sadoj-discord](life/dev/framework/sadoj-discord.md "sadoj-discord")
       * [sadoj-dispatch](life/dev/framework/sadoj-dispatch.md "sadoj-dispatch")
+      * [sadoj-drone](life/dev/framework/sadoj-drone.md "sadoj-drone")
       * [sadoj-emotes](life/dev/framework/sadoj-emotes.md "sadoj-emotes")
       * [sadoj-garages](life/dev/framework/sadoj-garages.md "sadoj-garages")
       * [sadoj-handcuffs](life/dev/framework/sadoj-handcuffs.md "sadoj-handcuffs")
