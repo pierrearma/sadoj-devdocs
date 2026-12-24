@@ -35,7 +35,9 @@ local success --[[ boolean ]] = exports["sadoj-informants"]:RegisterInformation(
     * **defaultPrice** ou **price** (`number`, optionnel, défaut `0`): Prix en espèces pour obtenir l'information (`0` = gratuit).
     * **getNoteContent** (`function`, requis si `note` absent): Fonction appelée **au moment de l'achat** qui retourne le texte (`string`) envoyé en note sur le smartphone (`lb-phone`).
     * **note** (`string`, requis si `getNoteContent` absent): Texte statique envoyé en note sur le smartphone.
-  * **addToGeneral** (`boolean`, optionnel, défaut `true`): Si `true`, ajoute automatiquement la clé dans `Config.generalInformations` (accessible sur tous les informateurs de gangs et organisations).
+    * **companies** (`table`, optionnel): Liste de noms de gangs/organisations autorisés à voir cette information (vérifié via `exports["sadoj-jobs"]:IsInCompany`). Si vide ou omis, visible par tous.
+    * **canSee** (`function`, optionnel): Fonction appelée à l'ouverture du menu retournant `boolean` (`true` pour afficher l'info, `false` pour la masquer). Permet une condition personnalisée (compétence, grade, etc.).
+  * **addToGeneral** (`boolean`, optionnel, défaut `true`): Si `true`, ajoute automatiquement la clé dans `Config.generalInformations` (accessible sur tous les informateurs de gangs et organisations, filtrée par `companies` / `canSee` si renseignés).
 * **Résultats:**
   * `true` si l'information a bien été enregistrée, `false` si les paramètres sont invalides.
 
@@ -49,6 +51,10 @@ local function registerMyInfo()
         defaultPrice = 0,
         label = "Contact secret",
         desc = "Connaître la position actuelle du contact.",
+        -- Optionnel : restreindre uniquement à certains gangs/organisations
+        companies = { "Ballas", "Vagos" },
+        -- Optionnel : condition personnalisée supplémentaire
+        -- canSee = function() return exports["sadoj-jobs"]:HasSkill("mon_skill") end,
         getNoteContent = function()
             return "Tu trouveras le contact au secteur 7236."
         end
