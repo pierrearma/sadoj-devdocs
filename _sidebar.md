@@ -50,6 +50,7 @@
       * [sadoj-emotes](life/dev/framework/sadoj-emotes.md "sadoj-emotes")
       * [sadoj-garages](life/dev/framework/sadoj-garages.md "sadoj-garages")
       * [sadoj-handcuffs](life/dev/framework/sadoj-handcuffs.md "sadoj-handcuffs")
+      * [sadoj-informants](life/dev/framework/sadoj-informants.md "sadoj-informants")
       * [sadoj-inventory](life/dev/framework/sadoj-inventory.md "sadoj-inventory")
       * [sadoj-interact](life/dev/framework/sadoj-interact.md "sadoj-interact")
       * [sadoj-jobs](life/dev/framework/sadoj-jobs.md "sadoj-jobs")
